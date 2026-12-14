@@ -1,15 +1,23 @@
 const { spawn } = require('child_process');
 
-console.log('🚀 Iniciando API Fastify + WebSocket...');
+console.log('[start-all] Iniciando API Fastify + WebSocket...');
 const api = spawn('npm', ['--workspace=apps/api', 'run', 'start'], {
   stdio: 'inherit',
   shell: true,
 });
 
-console.log('🤖 Conectando Bot do Discord...');
+console.log('[start-all] Conectando Bot do Discord...');
 const bot = spawn('npm', ['--workspace=apps/bot', 'run', 'start'], {
   stdio: 'inherit',
   shell: true,
+});
+
+api.on('exit', (code, signal) => {
+  console.error(`[start-all] Processo da API encerrou (code=${code}, signal=${signal})`);
+});
+
+bot.on('exit', (code, signal) => {
+  console.error(`[start-all] Processo do Bot encerrou (code=${code}, signal=${signal})`);
 });
 
 process.on('SIGTERM', () => {

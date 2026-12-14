@@ -2889,8 +2889,19 @@ async function handleLssonDraftPick(interaction: any) {
   await interaction.update(updatedPayload);
 }
 
+client.on('shardError', (err) => {
+  console.error('[Discord Bot] Shard error:', err);
+});
+
+client.on('warn', (info) => {
+  console.warn('[Discord Bot] Warn:', info);
+});
+
 if (process.env.DISCORD_BOT_TOKEN) {
-  client.login(process.env.DISCORD_BOT_TOKEN);
+  console.log('[Discord Bot] Iniciando login no Discord Gateway...');
+  client.login(process.env.DISCORD_BOT_TOKEN).catch((err) => {
+    console.error('[Discord Bot] Falha no client.login:', err);
+  });
 } else {
-  console.log('⚠️ DISCORD_BOT_TOKEN não informado no .env. Configure para conectar ao Discord.');
+  console.log('[Discord Bot] DISCORD_BOT_TOKEN não informado no ambiente. Configure para conectar ao Discord.');
 }

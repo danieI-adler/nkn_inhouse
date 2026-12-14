@@ -1,4 +1,8 @@
+export type GameType = 'LOL' | 'VALORANT';
+
 export type Lane = 'TOP' | 'JUNGLE' | 'MID' | 'ADC' | 'SUPPORT' | 'FILL';
+
+export type ValAgentRole = 'DUELISTA' | 'INICIADOR' | 'CONTROLADOR' | 'SENTINELA' | 'FLEX';
 
 export interface PlayerProfile {
   id: string;
@@ -11,8 +15,8 @@ export interface PlayerProfile {
   riotRankDivision: string; // I, II, III, IV
   riotLp: number;
   internalMmr: number;
-  mu?: number; // OpenSkill / TrueSkill skill mean (default ~25 or derived from rank)
-  sigma?: number; // OpenSkill / TrueSkill uncertainty standard deviation (default ~8.333)
+  mu?: number; // OpenSkill / TrueSkill skill mean
+  sigma?: number; // OpenSkill / TrueSkill uncertainty standard deviation
   matchesPlayed: number;
   wins: number;
   losses: number;
@@ -22,9 +26,30 @@ export interface PlayerProfile {
   championStats?: Record<string, { name: string; wins: number; losses: number }>;
 }
 
+export interface ValorantPlayerProfile {
+  id: string;
+  discordId: string;
+  discordTag: string;
+  riotGameName: string;
+  riotTagLine: string;
+  puuid: string;
+  valRankTier: string; // IRON, BRONZE, SILVER, GOLD, PLATINUM, DIAMOND, ASCENDANT, IMMORTAL, RADIANT, UNRANKED
+  valRankDivision: string; // 1, 2, 3
+  valRr: number;
+  internalMmr: number;
+  mu?: number;
+  sigma?: number;
+  matchesPlayed: number;
+  wins: number;
+  losses: number;
+  preferredRoles: ValAgentRole[];
+}
+
 export type GameMode = 'RANKED_AUTO' | 'RANKED_CAPTAIN' | 'CASUAL_ARAM_ZOACAO';
+export type ValGameMode = 'VAL_MMR_AUTO' | 'VAL_CAPTAINS';
 
 export type TeamSide = 'BLUE' | 'RED';
+export type ValTeamSide = 'ATTACK' | 'DEFENSE';
 
 export interface MatchSlot {
   player: PlayerProfile;
@@ -35,9 +60,17 @@ export interface MatchSlot {
   championName?: string;
 }
 
+export interface ValMatchSlot {
+  player: ValorantPlayerProfile;
+  team: TeamSide;
+  isCaptain: boolean;
+  chosenSide?: ValTeamSide;
+}
+
 export interface MatchData {
   id: string;
-  mode: GameMode;
+  gameType?: GameType;
+  mode: GameMode | ValGameMode;
   roomName: string;
   roomPassword: string;
   blueTeam: MatchSlot[];
@@ -46,12 +79,39 @@ export interface MatchData {
   discordBlueVoiceId?: string;
   discordRedVoiceId?: string;
   createdAt: number;
-  status: 'FORMING' | 'DRAFTING' | 'IN_PROGRESS' | 'FINISHED' | 'CANCELLED';
+  status: 'FORMING' | 'DRAFTING' | 'MAP_VETO' | 'IN_PROGRESS' | 'FINISHED' | 'CANCELLED';
   winner?: TeamSide;
   blueCaptainToken: string;
   redCaptainToken: string;
   spectatorToken: string;
+  // Campos exclusivos do Valorant
+  valSelectedMap?: string;
+  valDeciderSideTeam?: TeamSide;
+  valAttackingTeam?: TeamSide;
+  valMapVetoState?: ValMapVetoState;
 }
+
+export interface ValMapVetoState {
+  matchId: string;
+  pool: string[]; // ['Ascent', 'Bind', 'Haven', 'Split', 'Lotus', 'Sunset', 'Abyss']
+  bannedMaps: { map: string; bannedBy: TeamSide }[];
+  pickedMap?: string;
+  deciderSidePicker?: TeamSide;
+  attackerTeam?: TeamSide;
+  currentTurnTeam: TeamSide;
+  step: 'BAN_1' | 'BAN_2' | 'BAN_3' | 'BAN_4' | 'BAN_5' | 'BAN_6' | 'SIDE_PICK' | 'FINISHED';
+  isCompleted: boolean;
+}
+
+export const VALORANT_COMPETITIVE_MAPS = [
+  'Ascent',
+  'Bind',
+  'Haven',
+  'Split',
+  'Lotus',
+  'Sunset',
+  'Abyss',
+];
 
 export type DraftPhase =
   | 'WAITING'

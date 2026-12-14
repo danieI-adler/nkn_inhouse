@@ -1,4 +1,4 @@
-import { Lane, PlayerProfile, MatchSlot } from '@nkn/shared';
+import { Lane, PlayerProfile, MatchSlot, ValMatchSlot, ValorantPlayerProfile } from '@nkn/shared';
 
 const LANES: Lane[] = ['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'];
 
@@ -199,5 +199,99 @@ export function balanceTeams(players: PlayerProfile[]): MatchmakingResult {
     redAvgMmr: redAvg,
     mmrDiff: Math.abs(blueAvg - redAvg),
     autofilledPlayers: autofilledIds,
+  };
+}
+
+export interface ValMatchmakingResult {
+  blueTeam: ValMatchSlot[];
+  redTeam: ValMatchSlot[];
+  blueAvgMmr: number;
+  redAvgMmr: number;
+  mmrDiff: number;
+}
+
+/**
+ * Balanceamento de Valorant (5v5):
+ * Divide os 10 jogadores minimizando a diferença absoluta de MMR (soma ou média),
+ * elegendo os 2 maiores MMRs como capitães (um de cada lado).
+ */
+export function balanceValTeams(players: ValorantPlayerProfile[]): ValMatchmakingResult {
+  if (players.length !== 10) {
+    throw new Error('Matchmaking de Valorant requer exatamente 10 jogadores.');
+  }
+
+  // Ordena por MMR decrescente
+  const sorted = [...players].sort((a, b) => (Number(b.internalMmr) || 1200) - (Number(a.internalMmr) || 1200));
+
+  // O maior MMR e o segundo maior MMR são atribuídos a times opostos como capitães
+  // Isso garante capitães fortes e competitivos
+  const p1 = sorted[0];
+  const p2 = sorted[1];
+  const rest = sorted.slice(2); // 8 jogadores
+
+  // Precisamos escolher 4 dos 8 jogadores para juntar com p1 no Time Azul,
+  // e os outros 4 vão para o Time Vermelho com p2.
+  // Combinações: C(8, 4) = 70 combinações. Testamos todas para achar a menor diferença de MMR.
+  let bestBluePlayers: ValorantPlayerProfile[] = [];
+  let bestRedPlayers: ValorantPlayerProfile[] = [];
+  let minDelta = Infinity;
+
+  const totalMasks = 1 << 8; // 256
+  for (let mask = 0; mask < totalMasks; mask++) {
+    // Conta quantos bits estão ligados (popcount)
+    let bits = 0;
+    for (let i = 0; i < 8; i++) {
+      if ((mask & (1 << i)) !== 0) bits++;
+    }
+    if (bits !== 4) continue; // queremos exatamente 4 jogadores
+
+    const blueCandidates: ValorantPlayerProfile[] = [p1];
+    const redCandidates: ValorantPlayerProfile[] = [p2];
+
+    for (let i = 0; i < 8; i++) {
+      if ((mask & (1 << i)) !== 0) {
+        blueCandidates.push(rest[i]);
+      } else {
+        redCandidates.push(rest[i]);
+      }
+    }
+
+    const blueSum = blueCandidates.reduce((acc, p) => acc + (Number(p.internalMmr) || 1200), 0);
+    const redSum = redCandidates.reduce((acc, p) => acc + (Number(p.internalMmr) || 1200), 0);
+    const delta = Math.abs(blueSum - redSum);
+
+    if (delta < minDelta) {
+      minDelta = delta;
+      bestBluePlayers = blueCandidates;
+      bestRedPlayers = redCandidates;
+    }
+  }
+
+  if (bestBluePlayers.length === 0) {
+    bestBluePlayers = [p1, rest[0], rest[2], rest[4], rest[6]];
+    bestRedPlayers = [p2, rest[1], rest[3], rest[5], rest[7]];
+  }
+
+  const blueSlots: ValMatchSlot[] = bestBluePlayers.map((p, idx) => ({
+    player: p,
+    team: 'BLUE',
+    isCaptain: idx === 0, // p1 é o capitão
+  }));
+
+  const redSlots: ValMatchSlot[] = bestRedPlayers.map((p, idx) => ({
+    player: p,
+    team: 'RED',
+    isCaptain: idx === 0, // p2 é o capitão
+  }));
+
+  const blueAvg = Math.round(blueSlots.reduce((s, x) => s + (x.player.internalMmr || 1200), 0) / 5);
+  const redAvg = Math.round(redSlots.reduce((s, x) => s + (x.player.internalMmr || 1200), 0) / 5);
+
+  return {
+    blueTeam: blueSlots,
+    redTeam: redSlots,
+    blueAvgMmr: blueAvg,
+    redAvgMmr: redAvg,
+    mmrDiff: Math.abs(blueAvg - redAvg),
   };
 }

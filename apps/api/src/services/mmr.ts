@@ -85,6 +85,77 @@ export function calculateSeedMmr(tier?: string, division?: string, lp: number = 
   return calculateSeedMuAndMmr(tier, division, lp).displayMmr;
 }
 
+/**
+ * Converte elo do Valorant para mu inicial (OpenSkill / TrueSkill):
+ * - Ferro: mu = 16 a 19
+ * - Bronze: mu = 20 a 23
+ * - Prata: mu = 24 a 27
+ * - Ouro: mu = 28 a 31
+ * - Platina: mu = 32 a 35
+ * - Diamante: mu = 38 a 41
+ * - Ascendente: mu = 44 a 47
+ * - Imortal: mu = 52 a 58 (+ RR)
+ * - Radiante: mu = 65 (+ RR)
+ * - Unranked: mu = 25 (MMR ~833)
+ */
+export function calculateValSeedMuAndMmr(tier?: string, division?: string | number, rr: number = 0): { mu: number; sigma: number; displayMmr: number } {
+  if (!tier || tier === 'UNRANKED') {
+    const mu = 25.0;
+    const sigma = DEFAULT_SIGMA;
+    return { mu, sigma, displayMmr: Math.round(mu * MMR_SCALE) };
+  }
+
+  const cleanTier = tier.toUpperCase();
+  const divNum = typeof division === 'number' ? division : parseInt(String(division || '1'), 10) || 1;
+  const divOffset = Math.max(0, Math.min(2, divNum - 1)); // 0, 1, 2 para 1, 2, 3
+
+  let baseMu = 25.0;
+
+  switch (cleanTier) {
+    case 'IRON':
+    case 'FERRO':
+      baseMu = 16.0 + divOffset * 1.5;
+      break;
+    case 'BRONZE':
+      baseMu = 20.0 + divOffset * 1.5;
+      break;
+    case 'SILVER':
+    case 'PRATA':
+      baseMu = 24.0 + divOffset * 1.5;
+      break;
+    case 'GOLD':
+    case 'OURO':
+      baseMu = 28.0 + divOffset * 1.5;
+      break;
+    case 'PLATINUM':
+    case 'PLATINA':
+      baseMu = 32.0 + divOffset * 1.5;
+      break;
+    case 'DIAMOND':
+    case 'DIAMANTE':
+      baseMu = 38.0 + divOffset * 1.75;
+      break;
+    case 'ASCENDANT':
+    case 'ASCENDENTE':
+      baseMu = 44.0 + divOffset * 2.0;
+      break;
+    case 'IMMORTAL':
+    case 'IMORTAL':
+      baseMu = 52.0 + divOffset * 3.0 + Math.min(500, Math.max(0, rr)) * 0.015;
+      break;
+    case 'RADIANT':
+    case 'RADIANTE':
+      baseMu = 65.0 + Math.min(1000, Math.max(0, rr)) * 0.02;
+      break;
+    default:
+      baseMu = 25.0;
+  }
+
+  const sigma = DEFAULT_SIGMA;
+  const displayMmr = Math.round(baseMu * MMR_SCALE);
+  return { mu: Number(baseMu.toFixed(3)), sigma: Number(sigma.toFixed(3)), displayMmr };
+}
+
 // Funções matemáticas normais padrão para Weng-Lin / TrueSkill
 function pdf(x: number): number {
   return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);

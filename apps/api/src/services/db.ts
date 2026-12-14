@@ -1,12 +1,22 @@
 import fs from 'fs';
 import path from 'path';
 import { Pool } from 'pg';
-import { PlayerProfile, MatchData, GameMode } from '@nkn/shared';
+import { PlayerProfile, ValorantPlayerProfile, MatchData, GameMode, ValGameMode } from '@nkn/shared';
 
 const DATA_DIR = path.resolve(__dirname, '../../../data');
 const PLAYERS_FILE = path.join(DATA_DIR, 'players.json');
+const VAL_PLAYERS_FILE = path.join(DATA_DIR, 'val_players.json');
+const LSSON_PLAYERS_FILE = path.join(DATA_DIR, 'lsson_players.json');
 const MATCHES_FILE = path.join(DATA_DIR, 'matches.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+
+export interface LssonPlayerProfile {
+  discordId: string;
+  displayName: string;
+  wins: number;
+  losses: number;
+  matchesPlayed: number;
+}
 
 export interface ServerSettings {
   waitingRoomVoiceId?: string;
@@ -15,10 +25,23 @@ export interface ServerSettings {
   queueMode?: GameMode;
   rankingChannelId?: string;
   rankingMessageId?: string;
+  // Configurações da Fila de Valorant
+  valQueueChannelId?: string;
+  valQueueMessageId?: string;
+  valQueueMode?: ValGameMode;
+  valRankingChannelId?: string;
+  valRankingMessageId?: string;
+  // Configurações da Fila Lsson (servidor dedicado)
+  lssonQueueChannelId?: string;
+  lssonQueueMessageId?: string;
+  lssonRankingChannelId?: string;
+  lssonRankingMessageId?: string;
 }
 
 export class DatabaseService {
   private players: Map<string, PlayerProfile> = new Map();
+  private valPlayers: Map<string, ValorantPlayerProfile> = new Map();
+  private lssonPlayers: Map<string, LssonPlayerProfile> = new Map();
   private matches: Map<string, MatchData> = new Map();
   private settings: ServerSettings = {};
   private pool: Pool | null = null;
@@ -48,6 +71,26 @@ export class DatabaseService {
       }
     } catch (e) {
       console.error('[DB Local] Erro ao ler players.json:', e);
+    }
+
+    try {
+      if (fs.existsSync(VAL_PLAYERS_FILE)) {
+        const raw = fs.readFileSync(VAL_PLAYERS_FILE, 'utf-8');
+        const list: ValorantPlayerProfile[] = JSON.parse(raw);
+        list.forEach((p) => this.valPlayers.set(p.discordId, p));
+      }
+    } catch (e) {
+      console.error('[DB Local] Erro ao ler val_players.json:', e);
+    }
+
+    try {
+      if (fs.existsSync(LSSON_PLAYERS_FILE)) {
+        const raw = fs.readFileSync(LSSON_PLAYERS_FILE, 'utf-8');
+        const list: LssonPlayerProfile[] = JSON.parse(raw);
+        list.forEach((p) => this.lssonPlayers.set(p.discordId, p));
+      }
+    } catch (e) {
+      console.error('[DB Local] Erro ao ler lsson_players.json:', e);
     }
 
     try {
@@ -170,6 +213,21 @@ export class DatabaseService {
         );
       }
 
+      // 4. Carregar Ranking da Fila Lsson
+      const lssonRes = await this.pool.query("SELECT value FROM server_settings WHERE key = 'lsson_players'");
+      if (lssonRes.rows.length > 0 && Array.isArray(lssonRes.rows[0].value)) {
+        for (const p of lssonRes.rows[0].value as LssonPlayerProfile[]) {
+          if (p && p.discordId) {
+            this.lssonPlayers.set(p.discordId, p);
+          }
+        }
+      } else if (this.lssonPlayers.size > 0) {
+        await this.pool.query(
+          "INSERT INTO server_settings (key, value, updated_at) VALUES ('lsson_players', $1, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+          [JSON.stringify(Array.from(this.lssonPlayers.values()))]
+        );
+      }
+
       console.log(`✅ Supabase sincronizado: ${this.players.size} jogadores, ${this.matches.size} partidas carregadas.`);
     } catch (err: any) {
       console.error('⚠️ Erro ao sincronizar dados com Supabase:', err.message);
@@ -183,6 +241,26 @@ export class DatabaseService {
       fs.writeFileSync(PLAYERS_FILE, JSON.stringify(list, null, 2), 'utf-8');
     } catch (e) {
       console.error('Erro ao salvar players.json local:', e);
+    }
+  }
+
+  private saveLocalValPlayers() {
+    try {
+      this.ensureDirectoryExists();
+      const list = Array.from(this.valPlayers.values());
+      fs.writeFileSync(VAL_PLAYERS_FILE, JSON.stringify(list, null, 2), 'utf-8');
+    } catch (e) {
+      console.error('Erro ao salvar val_players.json local:', e);
+    }
+  }
+
+  private saveLocalLssonPlayers() {
+    try {
+      this.ensureDirectoryExists();
+      const list = Array.from(this.lssonPlayers.values());
+      fs.writeFileSync(LSSON_PLAYERS_FILE, JSON.stringify(list, null, 2), 'utf-8');
+    } catch (e) {
+      console.error('Erro ao salvar lsson_players.json local:', e);
     }
   }
 
@@ -353,6 +431,74 @@ export class DatabaseService {
     return this.getAllPlayers();
   }
 
+  // Métodos de Jogador Valorant
+  getValPlayer(discordId: string): ValorantPlayerProfile | undefined {
+    return this.valPlayers.get(discordId);
+  }
+
+  async getValPlayerAsync(discordId: string): Promise<ValorantPlayerProfile | undefined> {
+    const cached = this.valPlayers.get(discordId);
+    if (cached) return cached;
+
+    if (this.pool && this.isSupabaseConnected) {
+      try {
+        const res = await this.pool.query("SELECT value FROM server_settings WHERE key = $1", [`val_player_${discordId}`]);
+        if (res.rows.length > 0) {
+          const p = res.rows[0].value as ValorantPlayerProfile;
+          if (p && p.discordId) {
+            this.valPlayers.set(discordId, p);
+            return p;
+          }
+        }
+      } catch (err: any) {
+        console.error('[Supabase] Erro no getValPlayerAsync:', err.message);
+      }
+    }
+
+    return undefined;
+  }
+
+  setValPlayer(discordId: string, profile: ValorantPlayerProfile) {
+    this.valPlayers.set(discordId, profile);
+    this.saveLocalValPlayers();
+
+    if (this.pool && this.isSupabaseConnected) {
+      this.pool.query(
+        `INSERT INTO server_settings (key, value, updated_at) 
+         VALUES ($1, $2, NOW()) 
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [`val_player_${discordId}`, JSON.stringify(profile)]
+      )
+      .then(() => console.log(`[Supabase] Jogador Valorant ${profile.riotGameName || discordId} salvo na nuvem!`))
+      .catch((err) => console.error('[Supabase] Erro ao salvar jogador Valorant:', err.message));
+    }
+  }
+
+  async setValPlayerAsync(discordId: string, profile: ValorantPlayerProfile): Promise<void> {
+    this.setValPlayer(discordId, profile);
+  }
+
+  getAllValPlayers(): ValorantPlayerProfile[] {
+    return Array.from(this.valPlayers.values());
+  }
+
+  async getAllValPlayersAsync(): Promise<ValorantPlayerProfile[]> {
+    if (this.pool && this.isSupabaseConnected) {
+      try {
+        const res = await this.pool.query("SELECT value FROM server_settings WHERE key LIKE 'val_player_%'");
+        for (const row of res.rows) {
+          const p = (typeof row.value === 'string' ? JSON.parse(row.value) : row.value) as ValorantPlayerProfile;
+          if (p && p.discordId) {
+            this.valPlayers.set(p.discordId, p);
+          }
+        }
+      } catch (err: any) {
+        console.error('[Supabase] Erro no getAllValPlayersAsync:', err.message);
+      }
+    }
+    return this.getAllValPlayers();
+  }
+
   // Métodos de Partida
   getMatch(matchId: string): MatchData | undefined {
     return this.matches.get(matchId);
@@ -443,6 +589,163 @@ export class DatabaseService {
         [JSON.stringify(this.settings)]
       ).catch((err) => console.error('[Supabase] Erro ao salvar queueMode:', err.message));
     }
+  }
+
+  setValQueueMessage(channelId: string, messageId: string) {
+    this.settings.valQueueChannelId = channelId;
+    this.settings.valQueueMessageId = messageId;
+    this.saveLocalSettings();
+
+    if (this.pool && this.isSupabaseConnected) {
+      this.pool.query(
+        `INSERT INTO server_settings (key, value, updated_at) 
+         VALUES ('settings', $1, NOW()) 
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [JSON.stringify(this.settings)]
+      ).catch((err) => console.error('[Supabase] Erro ao salvar settings da fila de Valorant:', err.message));
+    }
+  }
+
+  setValQueueMode(mode: ValGameMode) {
+    this.settings.valQueueMode = mode;
+    this.saveLocalSettings();
+
+    if (this.pool && this.isSupabaseConnected) {
+      this.pool.query(
+        `INSERT INTO server_settings (key, value, updated_at) 
+         VALUES ('settings', $1, NOW()) 
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [JSON.stringify(this.settings)]
+      ).catch((err) => console.error('[Supabase] Erro ao salvar valQueueMode:', err.message));
+    }
+  }
+
+  setValRankingMessage(channelId: string, messageId: string) {
+    this.settings.valRankingChannelId = channelId;
+    this.settings.valRankingMessageId = messageId;
+    this.saveLocalSettings();
+
+    if (this.pool && this.isSupabaseConnected) {
+      this.pool.query(
+        `INSERT INTO server_settings (key, value, updated_at) 
+         VALUES ('settings', $1, NOW()) 
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [JSON.stringify(this.settings)]
+      ).catch((err) => console.error('[Supabase] Erro ao salvar settings do ranking de Valorant:', err.message));
+    }
+  }
+
+  // Fila Lsson (Servidor dedicado)
+  setLssonQueueMessage(channelId: string, messageId: string) {
+    this.settings.lssonQueueChannelId = channelId;
+    this.settings.lssonQueueMessageId = messageId;
+    this.saveLocalSettings();
+
+    if (this.pool && this.isSupabaseConnected) {
+      this.pool.query(
+        `INSERT INTO server_settings (key, value, updated_at) 
+         VALUES ('settings', $1, NOW()) 
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [JSON.stringify(this.settings)]
+      ).catch((err) => console.error('[Supabase] Erro ao salvar settings da Fila Lsson:', err.message));
+    }
+  }
+
+  setLssonRankingMessage(channelId: string, messageId: string) {
+    this.settings.lssonRankingChannelId = channelId;
+    this.settings.lssonRankingMessageId = messageId;
+    this.saveLocalSettings();
+
+    if (this.pool && this.isSupabaseConnected) {
+      this.pool.query(
+        `INSERT INTO server_settings (key, value, updated_at) 
+         VALUES ('settings', $1, NOW()) 
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [JSON.stringify(this.settings)]
+      ).catch((err) => console.error('[Supabase] Erro ao salvar settings do ranking Lsson:', err.message));
+    }
+  }
+
+  async getLssonLeaderboardAsync(): Promise<LssonPlayerProfile[]> {
+    if (this.pool && this.isSupabaseConnected) {
+      try {
+        const res = await this.pool.query("SELECT value FROM server_settings WHERE key = 'lsson_players'");
+        if (res.rows.length > 0 && Array.isArray(res.rows[0].value)) {
+          this.lssonPlayers.clear();
+          for (const p of res.rows[0].value as LssonPlayerProfile[]) {
+            if (p && p.discordId) {
+              this.lssonPlayers.set(p.discordId, p);
+            }
+          }
+        }
+      } catch (err: any) {
+        console.error('[Supabase] Erro ao buscar lsson_players:', err.message);
+      }
+    }
+
+    const list = Array.from(this.lssonPlayers.values());
+    list.sort((a, b) => {
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      const wrA = a.matchesPlayed > 0 ? a.wins / a.matchesPlayed : 0;
+      const wrB = b.matchesPlayed > 0 ? b.wins / b.matchesPlayed : 0;
+      if (wrB !== wrA) return wrB - wrA;
+      return b.matchesPlayed - a.matchesPlayed;
+    });
+    return list;
+  }
+
+  async recordLssonMatchAsync(
+    winners: { discordId: string; displayName: string }[],
+    losers: { discordId: string; displayName: string }[]
+  ): Promise<LssonPlayerProfile[]> {
+    // Sincroniza estado atual do banco antes de aplicar delta
+    await this.getLssonLeaderboardAsync();
+
+    for (const w of winners) {
+      const existing = this.lssonPlayers.get(w.discordId) || {
+        discordId: w.discordId,
+        displayName: w.displayName,
+        wins: 0,
+        losses: 0,
+        matchesPlayed: 0,
+      };
+      existing.displayName = w.displayName || existing.displayName;
+      existing.wins += 1;
+      existing.matchesPlayed += 1;
+      this.lssonPlayers.set(w.discordId, existing);
+    }
+
+    for (const l of losers) {
+      const existing = this.lssonPlayers.get(l.discordId) || {
+        discordId: l.discordId,
+        displayName: l.displayName,
+        wins: 0,
+        losses: 0,
+        matchesPlayed: 0,
+      };
+      existing.displayName = l.displayName || existing.displayName;
+      existing.losses += 1;
+      existing.matchesPlayed += 1;
+      this.lssonPlayers.set(l.discordId, existing);
+    }
+
+    this.saveLocalLssonPlayers();
+    const list = Array.from(this.lssonPlayers.values());
+
+    if (this.pool && this.isSupabaseConnected) {
+      try {
+        await this.pool.query(
+          `INSERT INTO server_settings (key, value, updated_at) 
+           VALUES ('lsson_players', $1, NOW()) 
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          [JSON.stringify(list)]
+        );
+      } catch (err: any) {
+        console.error('[Supabase] Erro ao salvar lsson_players:', err.message);
+      }
+    }
+
+    return this.getLssonLeaderboardAsync();
   }
 }
 
